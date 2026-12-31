@@ -3,63 +3,39 @@
 
   const ROW = 'ytd-playlist-video-renderer';
   const BUTTON = 'watch-later-trash-button';
-  let busy = false;
 
   function isWatchLater() {
     return location.pathname === '/playlist' && new URLSearchParams(location.search).get('list') === 'WL';
   }
 
-  function closeMenu() {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+  function removalItem(row) {
+    return row.data?.menu?.menuRenderer?.items
+      ?.map(item => item.menuServiceItemRenderer)
+      .find(item => {
+        const edit = item?.serviceEndpoint?.playlistEditEndpoint;
+        return edit?.playlistId === 'WL' && edit.actions?.some(action =>
+          action.action === 'ACTION_REMOVE_VIDEO' && action.setVideoId === row.data.setVideoId
+        );
+      });
   }
 
-  function findRemoveItem(menu) {
-    // YouTube exposes the playlist edit command on the menu item's renderer data.
-    return [...menu.querySelectorAll('ytd-menu-service-item-renderer')].find(item => {
-      const endpoint = item.data?.serviceEndpoint;
-      const actions = endpoint?.playlistEditEndpoint?.actions ||
-        endpoint?.commandExecutorCommand?.commands?.flatMap(command => command.playlistEditEndpoint?.actions || []) || [];
-      return actions.some(action => action.action === 'ACTION_REMOVE_VIDEO');
-    });
-  }
-
-  function waitForRemoveMenu(timeout = 2000) {
-    return new Promise(resolve => {
-      const start = Date.now();
-      const check = () => {
-        const menus = [...document.querySelectorAll('ytd-menu-popup-renderer')].filter(menu => menu.getClientRects().length);
-        const item = menus.map(findRemoveItem).find(Boolean);
-        if (item) return resolve(item);
-        if (Date.now() - start >= timeout) return resolve(null);
-        requestAnimationFrame(check);
-      };
-      check();
-    });
-  }
-
-  async function removeVideo(row, button) {
-    if (busy || !isWatchLater()) return;
-    const menuButton = row.querySelector('ytd-menu-renderer yt-icon-button button, ytd-menu-renderer button');
-    if (!menuButton) return;
-    busy = true;
-    button.disabled = true;
-    button.title = 'Removing from Watch Later...';
-    try {
-      // Close any existing menu first, so an unrelated menu cannot be selected.
-      closeMenu();
-      menuButton.click();
-      const item = await waitForRemoveMenu();
-      if (!item || !row.isConnected || !isWatchLater()) {
-        closeMenu();
-        button.title = 'Could not remove video. Try YouTube’s menu.';
-        return;
-      }
-      item.click();
-      button.title = 'Remove from Watch Later';
-    } finally {
-      button.disabled = false;
-      busy = false;
+  function removeVideo(row, button) {
+    if (!isWatchLater() || !row.isConnected) return;
+    const item = removalItem(row);
+    if (!item) {
+      button.title = 'Could not find YouTube’s remove action. Refresh and try again.';
+      return;
     }
+
+    // Run YouTube's own service item in the page's context, without opening a menu.
+    // It handles the request, playlist updates, and YouTube's normal undo message.
+    const serviceItem = document.createElement('ytd-menu-service-item-renderer');
+    serviceItem.hidden = true;
+    serviceItem.data = item;
+    row.appendChild(serviceItem);
+    serviceItem.click();
+    // Keep the request's originating element alive while YouTube processes it.
+    setTimeout(() => serviceItem.remove(), 30000);
   }
 
   function update() {
@@ -76,12 +52,20 @@
       button.className = BUTTON;
       button.title = 'Remove from Watch Later';
       button.setAttribute('aria-label', 'Remove video from Watch Later');
-      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 4V3h8v1h5v2H3V4h5zm-2 4h12l-1 12H7L6 8zm3 2 .6 8h1L10 10H9zm4 0-.6 8h1l.6-8h-1z"/></svg>';
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('fill', 'currentColor');
+      path.setAttribute('d', 'M8 4V3h8v1h5v2H3V4h5zm-2 4h12l-1 12H7L6 8zm3 2 .6 8h1L10 10H9zm4 0-.6 8h1l.6-8h-1z');
+      svg.appendChild(path);
+      button.appendChild(svg);
       button.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
-        void removeVideo(row, button);
+        removeVideo(row, button);
       });
+      menu.parentElement.classList.add('watch-later-trash-controls');
       menu.insertAdjacentElement('beforebegin', button);
     });
   }

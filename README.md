@@ -4,7 +4,7 @@ A Chrome extension that adds a trash button to each video in your YouTube Watch 
 
 ## Install
 
-1. Clone or download this repository and unzip it if needed.
+1. Use your existing local copy of this repository, or clone it if you do not have one yet.
 2. Open `chrome://extensions` in Chrome.
 3. Turn on **Developer mode**.
 4. Click **Load unpacked** and select the repository folder containing `manifest.json`.
